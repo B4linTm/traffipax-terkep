@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fix Traffipax Térkép — Magyarország</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0a0e17;
+    --panel: #121826;
+    --panel-2: #1a2235;
+    --border: #26304a;
+    --amber: #ffb020;
+    --amber-dim: #7a5a1e;
+    --teal: #46b8ad;
+    --text: #eef2f9;
+    --muted: #8b96ad;
+    --danger: #ff5d5d;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0;
+    height:100%; width:100%;
+    background:var(--bg); color:var(--text);
+    font-family:'Inter', sans-serif;
+    overflow:hidden;
+  }
+  #app{
+    display:flex; flex-direction:column;
+    height:100vh; height:100dvh;
+    min-height:480px;
+    width:100vw; width:100%;
+  }
+
+  /* ---------- Header ---------- */
+  header{
+    display:flex; align-items:center; gap:16px;
+    padding:14px 20px;
+    background:linear-gradient(180deg,#0d1220,#0a0e17);
+    border-bottom:1px solid var(--border);
+    z-index:20;
+    flex-shrink:0;
+  }
+  .radar-mark{
+    position:relative; width:38px; height:38px; flex-shrink:0;
+    border-radius:50%;
+    border:1.5px solid var(--amber-dim);
+    background: radial-gradient(circle at center, rgba(255,176,32,0.08), transparent 70%);
+    overflow:hidden;
+  }
+  .radar-mark::before{
+    content:''; position:absolute; inset:0;
+    background: conic-gradient(from 0deg, rgba(255,176,32,0.9), rgba(255,176,32,0) 35%);
+    animation: sweep 3.2s linear infinite;
+    border-radius:50%;
+  }
+  .radar-mark::after{
+    content:''; position:absolute; top:50%; left:50%;
+    width:3px; height:3px; background:var(--amber);
+    border-radius:50%; transform:translate(-50%,-50%);
+    box-shadow:0 0 6px 2px rgba(255,176,32,0.8);
+  }
+  @keyframes sweep{ to{ transform:rotate(360deg); } }
+
+  .title-block h1{
+    margin:0; font-family:'Space Grotesk', sans-serif;
+    font-size:19px; font-weight:600; letter-spacing:0.2px;
+  }
+  .title-block p{
+    margin:1px 0 0; font-size:12px; color:var(--muted);
+    font-family:'JetBrains Mono', monospace;
+  }
+  .stat-pill{
+    margin-left:auto;
+    font-family:'JetBrains Mono', monospace;
+    font-size:12px; color:var(--amber);
+    background:rgba(255,176,32,0.08);
+    border:1px solid var(--amber-dim);
+    padding:6px 12px; border-radius:20px;
+    white-space:nowrap;
+  }
+  .menu-toggle{
+    display:none;
+    background:var(--panel-2); border:1px solid var(--border);
+    color:var(--text); border-radius:8px; padding:8px 10px;
+    font-size:16px; cursor:pointer;
+  }
+  .gps-toggle{
+    display:flex; align-items:center; gap:6px;
+    background:var(--panel-2); border:1px solid var(--border);
+    color:var(--muted); border-radius:20px; padding:8px 14px;
+    font-family:'JetBrains Mono', monospace; font-size:12px;
+    cursor:pointer; white-space:nowrap;
+    transition:background .15s,border-color .15s,color .15s;
+  }
+  .gps-toggle:hover{ border-color:var(--amber-dim); }
+  .gps-toggle.active{
+    background:rgba(70,184,173,0.12); border-color:var(--teal); color:var(--teal);
+  }
+  .gps-dot{
+    width:7px; height:7px; border-radius:50%; background:var(--muted); flex-shrink:0;
+  }
+  .gps-toggle.active .gps-dot{
+    background:var(--teal); box-shadow:0 0 6px var(--teal);
+    animation: pulse-dot 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse-dot{ 0%,100%{opacity:1;} 50%{opacity:0.35;} }
+
+  /* ---------- HUD ---------- */
+  #hud{
+    position:absolute; left:14px; bottom:14px; z-index:900;
+    display:none; flex-direction:column; gap:8px;
+  }
+  #hud.visible{ display:flex; }
+  .hud-card{
+    background:rgba(18,24,38,0.92); backdrop-filter:blur(6px);
+    border:1px solid var(--border); border-radius:12px;
+    padding:10px 16px; min-width:110px;
+  }
+  .hud-label{
+    font-family:'JetBrains Mono',monospace; font-size:10px; color:var(--muted);
+    text-transform:uppercase; letter-spacing:0.5px;
+  }
+  .hud-value{
+    font-family:'Space Grotesk',sans-serif; font-size:26px; font-weight:600;
+    line-height:1.1; margin-top:2px;
+  }
+  .hud-value small{ font-size:13px; font-weight:500; color:var(--muted); }
+
+  /* ---------- Proximity alert banner ---------- */
+  #camAlert{
+    position:absolute; top:14px; left:50%; transform:translateX(-50%);
+    z-index:950; display:none;
+    align-items:center; gap:10px;
+    background:rgba(255,176,32,0.14); border:1.5px solid var(--amber);
+    color:#ffe6ad; padding:10px 18px; border-radius:12px;
+    font-family:'Inter',sans-serif; font-size:13.5px;
+    box-shadow:0 4px 20px rgba(255,176,32,0.2);
+    max-width:88%;
+  }
+  #camAlert.danger{
+    background:rgba(255,93,93,0.16); border-color:var(--danger); color:#ffd0d0;
+    box-shadow:0 4px 20px rgba(255,93,93,0.25);
+  }
+  #camAlert.visible{ display:flex; animation: alert-in .25s ease; }
+  @keyframes alert-in{ from{ opacity:0; transform:translateX(-50%) translateY(-8px);} to{opacity:1; transform:translateX(-50%) translateY(0);} }
+  #camAlert .alert-icon{ font-size:18px; flex-shrink:0; }
+  #camAlert b{ font-family:'JetBrains Mono',monospace; }
+
+  .user-dot{
+    width:18px; height:18px; border-radius:50%;
+    background:var(--teal); border:3px solid #0d2a27;
+    box-shadow:0 0 0 6px rgba(70,184,173,0.25), 0 0 10px rgba(70,184,173,0.6);
+  }
+  .user-dot-wrap{
+    width:18px; height:18px;
+    transform-origin:center;
+  }
+
+  /* ---------- Body layout ---------- */
+  #body{ flex:1; display:flex; min-height:0; min-height:400px; position:relative; }
+
+  #sidebar{
+    width:340px; flex-shrink:0;
+    background:var(--panel);
+    border-right:1px solid var(--border);
+    display:flex; flex-direction:column;
+    min-height:0;
+  }
+  #search-wrap{ padding:14px 14px 10px; border-bottom:1px solid var(--border); }
+  #search{
+    width:100%; padding:10px 12px;
+    background:var(--panel-2); border:1px solid var(--border);
+    border-radius:8px; color:var(--text); font-size:14px;
+    font-family:'Inter',sans-serif;
+    outline:none;
+  }
+  #search:focus{ border-color:var(--amber-dim); }
+  #search::placeholder{ color:var(--muted); }
+
+  #county-filters{
+    display:flex; flex-wrap:wrap; gap:6px;
+    padding:10px 14px; border-bottom:1px solid var(--border);
+    overflow-y:auto; max-height:150px;
+  }
+  .chip{
+    font-family:'JetBrains Mono', monospace;
+    font-size:11px; padding:5px 9px; border-radius:14px;
+    border:1px solid var(--border); background:var(--panel-2);
+    color:var(--muted); cursor:pointer; user-select:none;
+    white-space:nowrap;
+    transition:background .15s, color .15s, border-color .15s;
+  }
+  .chip:hover{ border-color:var(--amber-dim); color:var(--text); }
+  .chip.active{
+    background:var(--amber); color:#231600; border-color:var(--amber);
+    font-weight:600;
+  }
+
+  #list-header{
+    padding:10px 14px 6px; font-size:11px; color:var(--muted);
+    font-family:'JetBrains Mono', monospace; letter-spacing:0.5px;
+    text-transform:uppercase;
+  }
+  #list{
+    flex:1; overflow-y:auto; padding:0 8px 12px;
+  }
+  .cam-item{
+    padding:10px 10px; border-radius:8px; cursor:pointer;
+    border:1px solid transparent;
+    margin-bottom:2px;
+  }
+  .cam-item:hover{ background:var(--panel-2); }
+  .cam-item.active{ background:rgba(255,176,32,0.1); border-color:var(--amber-dim); }
+  .cam-town{ font-weight:600; font-size:13.5px; }
+  .cam-detail{ font-size:12px; color:var(--muted); margin-top:2px; }
+  .cam-county{
+    display:inline-block; margin-top:5px;
+    font-family:'JetBrains Mono', monospace; font-size:10px;
+    color:var(--teal); background:rgba(70,184,173,0.1);
+    padding:2px 7px; border-radius:10px;
+  }
+
+  #map{ flex:1; min-width:0; min-height:300px; background:#0d1424; }
+
+  /* Leaflet popup theming */
+  .leaflet-popup-content-wrapper{
+    background:var(--panel); color:var(--text);
+    border:1px solid var(--border); border-radius:10px;
+  }
+  .leaflet-popup-tip{ background:var(--panel); }
+  .leaflet-popup-content{ margin:12px 14px; font-family:'Inter',sans-serif; }
+  .popup-town{ font-family:'Space Grotesk',sans-serif; font-weight:600; font-size:15px; margin-bottom:4px;}
+  .popup-line{ font-size:12.5px; color:var(--muted); margin:2px 0; }
+  .popup-coords{ font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--amber); margin-top:6px; }
+  .leaflet-container{ background:#0d1424; }
+  .leaflet-tile-pane{
+    filter: invert(1) hue-rotate(200deg) brightness(0.92) contrast(0.88) saturate(0.7);
+  }
+
+  .marker-pin{
+    width:14px; height:14px; border-radius:50% 50% 50% 0;
+    background:var(--amber); border:1.5px solid #3a2a06;
+    transform:rotate(-45deg);
+    box-shadow:0 0 6px rgba(255,176,32,0.6);
+  }
+
+  ::-webkit-scrollbar{ width:8px; }
+  ::-webkit-scrollbar-track{ background:transparent; }
+  ::-webkit-scrollbar-thumb{ background:var(--border); border-radius:4px; }
+
+  @media (max-width: 760px){
+    .menu-toggle{ display:block; }
+    #sidebar{
+      position:absolute; top:66px; left:0; bottom:0;
+      width:86vw; max-width:340px; z-index:15;
+      transform:translateX(-100%);
+      transition:transform .25s ease;
+      box-shadow:6px 0 24px rgba(0,0,0,0.4);
+    }
+    #sidebar.open{ transform:translateX(0); }
+    .stat-pill{ display:none; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button class="menu-toggle" id="menuToggle" aria-label="Lista">☰</button>
+    <div class="radar-mark"></div>
+    <div class="title-block">
+      <h1>Fix Traffipax Térkép</h1>
+      <p id="subtitle">Magyarország · betöltés…</p>
+    </div>
+    <div class="stat-pill" id="statPill">320 kamera</div>
+    <div class="gps-toggle" id="gpsToggle"><span class="gps-dot"></span><span id="gpsToggleLabel">GPS követés</span></div>
+  </header>
+
+  <div id="body">
+    <aside id="sidebar">
+      <div id="search-wrap">
+        <input id="search" type="text" placeholder="Keresés település, út vagy cím szerint…" />
+      </div>
+      <div id="county-filters"></div>
+      <div id="list-header">Találatok</div>
+      <div id="list"></div>
+    </aside>
+    <div id="map"></div>
+    <div id="camAlert"><span class="alert-icon">⚠️</span><span id="camAlertText"></span></div>
+    <div id="hud">
+      <div class="hud-card">
+        <div class="hud-label">Sebesség</div>
+        <div class="hud-value" id="hudSpeed">—<small> km/h</small></div>
+      </div>
+      <div class="hud-card">
+        <div class="hud-label">Legközelebbi kamera</div>
+        <div class="hud-value" id="hudDist">—<small> m</small></div>
+      </div>
+    </div>
+    <div id="errorBanner" style="display:none;position:absolute;top:70px;left:50%;transform:translateX(-50%);background:#3a1414;color:#ffb0b0;border:1px solid #ff5d5d;padding:10px 16px;border-radius:8px;font-family:'JetBrains Mono',monospace;font-size:12px;z-index:999;max-width:90%;text-align:center;"></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+<script>
+const CAMERAS = [{"id": 1, "county": "Pest", "town": "Alsónémedi", "road": "", "location": "Haraszti út 6.", "lat": 47.315308, "lon": 19.163705}, {"id": 2, "county": "Pest", "town": "Biatorbágy", "road": "M1", "location": "17+000", "lat": 47.468751, "lon": 18.864466}, {"id": 3, "county": "Pest", "town": "Budapest", "road": "M0", "location": "", "lat": 47.589436, "lon": 19.142904}, {"id": 4, "county": "Pest", "town": "Budapest", "road": "M0", "location": "14+450", "lat": 47.400208, "lon": 19.01184}, {"id": 5, "county": "Pest", "town": "Budapest", "road": "", "location": "Váci út", "lat": 47.55147, "lon": 19.07423}, {"id": 6, "county": "Pest", "town": "Budapest", "road": "", "location": "Váci út", "lat": 47.55285, "lon": 19.07486}, {"id": 7, "county": "Pest", "town": "Budapest", "road": "M3 bevezető", "location": "3+928", "lat": 47.549011, "lon": 19.121828}, {"id": 8, "county": "Pest", "town": "Budapest", "road": "M3 bevezető", "location": "4+018", "lat": 47.549789, "lon": 19.122327}, {"id": 9, "county": "Pest", "town": "Budapest", "road": "M5", "location": "2+156", "lat": 47.4413, "lon": 19.134219}, {"id": 10, "county": "Pest", "town": "Budapest", "road": "M5", "location": "0+1064", "lat": 47.448278, "lon": 19.12403}, {"id": 11, "county": "Pest", "town": "Budapest", "road": "M7", "location": "6+300", "lat": 47.46044, "lon": 18.998486}, {"id": 12, "county": "Pest", "town": "Budapest", "road": "M7", "location": "6+284", "lat": 47.460726, "lon": 18.998742}, {"id": 13, "county": "Pest", "town": "Budapest", "road": "", "location": "Budaörsi út", "lat": 47.466396, "lon": 18.997421}, {"id": 14, "county": "Pest", "town": "Budapest", "road": "", "location": "Bocskai út", "lat": 47.479624, "lon": 19.039306}, {"id": 15, "county": "Pest", "town": "Budapest", "road": "", "location": "Alkotás utca 41.", "lat": 47.49295, "lon": 19.023873}, {"id": 16, "county": "Pest", "town": "Budapest", "road": "", "location": "Könyves Kálmán körút", "lat": 47.48213, "lon": 19.103164}, {"id": 17, "county": "Pest", "town": "Budapest", "road": "", "location": "Petőfi Híd Budai Hídfő", "lat": 47.483661, "lon": 19.060249}, {"id": 18, "county": "Pest", "town": "Budapest", "road": "", "location": "Rákóczi Híd Pesti Hídfő", "lat": 47.470434, "lon": 19.073295}, {"id": 19, "county": "Pest", "town": "Budapest", "road": "M1 M7", "location": "10+800", "lat": 47.452119, "lon": 18.942672}, {"id": 20, "county": "Pest", "town": "Budapest", "road": "", "location": "Nagykovácsi utca 6.", "lat": 47.546961, "lon": 18.93896}, {"id": 21, "county": "Pest", "town": "Budapest", "road": "", "location": "Szentendrei út - Monostori út", "lat": 47.573357, "lon": 19.048594}, {"id": 22, "county": "Pest", "town": "Budapest", "road": "", "location": "Bécsi út - Zay utca", "lat": 47.552661, "lon": 19.02826}, {"id": 23, "county": "Pest", "town": "Budapest", "road": "", "location": "Szentendrei út - Raktár utca", "lat": 47.545628, "lon": 19.042431}, {"id": 24, "county": "Pest", "town": "Budapest", "road": "", "location": "Árpád híd - Népfürdő utca", "lat": 47.535882, "lon": 19.060175}, {"id": 25, "county": "Pest", "town": "Budapest", "road": "", "location": "Váci út - Lőportár utca", "lat": 47.521918, "lon": 19.062341}, {"id": 26, "county": "Pest", "town": "Budapest", "road": "", "location": "Bajcsy-Zsilinszky út - Alkotmány utca", "lat": 47.50776, "lon": 19.054819}, {"id": 27, "county": "Pest", "town": "Budapest", "road": "", "location": "Üllői út - Vágóhíd utca", "lat": 47.478, "lon": 19.091586}, {"id": 28, "county": "Pest", "town": "Budapest", "road": "", "location": "Üllői út - Határ út (város felé)", "lat": 47.465264, "lon": 19.125569}, {"id": 29, "county": "Pest", "town": "Budapest", "road": "", "location": "Rákóczi híd, budai oldal", "lat": 47.469018, "lon": 19.064939}, {"id": 30, "county": "Pest", "town": "Budapest", "road": "", "location": "Balatoni út - Péterhegyi lejtő", "lat": 47.449346, "lon": 19.006615}, {"id": 31, "county": "Pest", "town": "Budapest", "road": "6", "location": "Növény utca", "lat": 47.401844, "lon": 19.014457}, {"id": 32, "county": "Pest", "town": "Budapest", "road": "6", "location": "Gyár utca – Campona", "lat": 47.407799, "lon": 19.027836}, {"id": 33, "county": "Pest", "town": "Budapest", "road": "", "location": "Árpád fejedelem útja 12.", "lat": 47.521128, "lon": 19.037652}, {"id": 34, "county": "Pest", "town": "Budapest", "road": "", "location": "Zöldlomb utca 24.", "lat": 47.529507, "lon": 19.014543}, {"id": 35, "county": "Pest", "town": "Budapest", "road": "", "location": "Törökvész út 31.", "lat": 47.524338, "lon": 19.014153}, {"id": 36, "county": "Pest", "town": "Budapest", "road": "", "location": "Kapy utca 40/b", "lat": 47.528807, "lon": 19.000203}, {"id": 37, "county": "Pest", "town": "Budapest", "road": "", "location": "Hidegkúti út 128.", "lat": 47.560118, "lon": 18.965328}, {"id": 38, "county": "Pest", "town": "Budapest", "road": "", "location": "Máriaremetei út 132.", "lat": 47.555381, "lon": 18.949197}, {"id": 39, "county": "Pest", "town": "Budapest", "road": "", "location": "Nagykovácsi út 4.", "lat": 47.546907, "lon": 18.938872}, {"id": 40, "county": "Pest", "town": "Budapest", "road": "", "location": "Weiss Manfréd út – Szállító utca", "lat": 47.44223, "lon": 19.072523}, {"id": 41, "county": "Pest", "town": "Budapest", "road": "11", "location": "Hadriánus u. kereszteződés", "lat": 47.603946, "lon": 19.060307}, {"id": 42, "county": "Pest", "town": "Budapest", "road": "11", "location": "Kaszásdűlő", "lat": 47.556678, "lon": 19.046083}, {"id": 43, "county": "Pest", "town": "Budapest", "road": "", "location": "Külső Szilágyi út", "lat": 47.58884, "lon": 19.11783}, {"id": 44, "county": "Pest", "town": "Budapest", "road": "", "location": "Fóti út", "lat": 47.575849, "lon": 19.095987}, {"id": 45, "county": "Pest", "town": "Budapest", "road": "", "location": "Váci úti Megyeri Csárda és a 2/A számú út kereszteződése", "lat": 47.588609, "lon": 19.081975}, {"id": 46, "county": "Pest", "town": "Budapest", "road": "", "location": "Nánási út – Vitorla utca", "lat": 47.569095, "lon": 19.061427}, {"id": 47, "county": "Pest", "town": "Budapest", "road": "", "location": "Királyok útja 170.", "lat": 47.588155, "lon": 19.065058}, {"id": 48, "county": "Pest", "town": "Cegléd", "road": "", "location": "Múzeum utca 2.", "lat": 47.1729, "lon": 19.79752}, {"id": 49, "county": "Pest", "town": "Cegléd", "road": "441", "location": "4+049", "lat": 47.145301, "lon": 19.789045}, {"id": 50, "county": "Pest", "town": "Cegléd", "road": "", "location": "67+249", "lat": 47.212572, "lon": 19.782943}, {"id": 51, "county": "Pest", "town": "Cegléd", "road": "", "location": "Kossuth Ferenc utca 7–9.", "lat": 47.17325, "lon": 19.798027}, {"id": 52, "county": "Pest", "town": "Dabas", "road": "", "location": "Vörösmarty utca 47.", "lat": 47.209444, "lon": 19.684428}, {"id": 53, "county": "Pest", "town": "Dabas", "road": "", "location": "Inárcsi út 11.", "lat": 47.224615, "lon": 19.290763}, {"id": 54, "county": "Pest", "town": "Diósd", "road": "", "location": "Kőbányai út-Szabadság út", "lat": 47.415645, "lon": 18.950366}, {"id": 55, "county": "Pest", "town": "Diósd", "road": "", "location": "Ötvös utca-Kossuth utca", "lat": 47.410198, "lon": 18.951066}, {"id": 56, "county": "Pest", "town": "Diósd", "road": "", "location": "Petőfi Sándor utca-Gyár utca", "lat": 47.406076, "lon": 18.943579}, {"id": 57, "county": "Pest", "town": "Diósd", "road": "", "location": "Völgy utca-Homokbánya utca", "lat": 47.406076, "lon": 18.937458}, {"id": 58, "county": "Pest", "town": "Diósd", "road": "", "location": "Petőfi Sándor út. 38", "lat": 47.406114, "lon": 18.943404}, {"id": 59, "county": "Pest", "town": "Diósd", "road": "", "location": "Rákóczi u. 2.", "lat": 47.409939, "lon": 18.951187}, {"id": 60, "county": "Pest", "town": "Diósd", "road": "", "location": "Vadvirág u. 35.", "lat": 47.414325, "lon": 18.932696}, {"id": 61, "county": "Pest", "town": "Dunakeszi", "road": "", "location": "2. főút 19 ksz 170 m", "lat": 47.64503, "lon": 19.13016}, {"id": 62, "county": "Pest", "town": "Dunakeszi", "road": "M2", "location": "17+981", "lat": 47.598198, "lon": 19.144881}, {"id": 63, "county": "Pest", "town": "Ecser", "road": "M0", "location": "42+610", "lat": 47.41717, "lon": 19.315995}, {"id": 64, "county": "Pest", "town": "Göd", "road": "M2", "location": "25+841", "lat": 47.758714, "lon": 19.35791}, {"id": 65, "county": "Pest", "town": "Iklad", "road": "", "location": "Szabadság út 3/c", "lat": 47.658679, "lon": 19.454482}, {"id": 66, "county": "Pest", "town": "Iklad", "road": "", "location": "Szabadság út – Ötikerházak utca", "lat": 47.665254, "lon": 19.432993}, {"id": 67, "county": "Pest", "town": "Maglód", "road": "", "location": "Sugár utca 32.", "lat": 47.44323, "lon": 19.33982}, {"id": 68, "county": "Pest", "town": "Maglód", "road": "31", "location": "28+090", "lat": 47.447334, "lon": 19.369419}, {"id": 69, "county": "Pest", "town": "Nagymaros", "road": "12", "location": "8+520", "lat": 47.826617, "lon": 18.987945}, {"id": 70, "county": "Pest", "town": "Nagytétény", "road": "M0", "location": "13+316", "lat": 47.399962, "lon": 18.999634}, {"id": 71, "county": "Pest", "town": "Nagytétény", "road": "M0", "location": "14+459", "lat": 47.392394, "lon": 19.013187}, {"id": 72, "county": "Pest", "town": "Ócsa", "road": "M5", "location": "", "lat": 47.313224, "lon": 19.275918}, {"id": 73, "county": "Pest", "town": "Perbál", "road": "102", "location": "", "lat": 47.585704, "lon": 18.750995}, {"id": 74, "county": "Pest", "town": "Perbál", "road": "102", "location": "", "lat": 47.593062, "lon": 18.769011}, {"id": 75, "county": "Pest", "town": "Solymár", "road": "10", "location": "14+601", "lat": 47.601766, "lon": 18.957206}, {"id": 76, "county": "Pest", "town": "Szigetszentmiklós", "road": "M0", "location": "16+550", "lat": 47.379878, "lon": 19.040292}, {"id": 77, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Bajcsy-Zsilinszky u. 58.", "lat": 47.44455, "lon": 18.91056}, {"id": 78, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Géza Fejedelem u.", "lat": 47.43774, "lon": 18.91672}, {"id": 79, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Erdő u. 1.", "lat": 47.42867, "lon": 18.92983}, {"id": 80, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Kazinczy Ferenc u. 97-93.", "lat": 47.43934, "lon": 18.90535}, {"id": 81, "county": "Pest", "town": "Törökbálint", "road": "M0", "location": "13+040", "lat": 47.418003, "lon": 18.929187}, {"id": 82, "county": "Pest", "town": "Törökbálint", "road": "M0", "location": "17+700", "lat": 47.418075, "lon": 18.929239}, {"id": 83, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Szent István utca 60.", "lat": 47.433216, "lon": 18.910059}, {"id": 84, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Kinizsi Pál utca 15.", "lat": 47.440629, "lon": 18.894808}, {"id": 85, "county": "Pest", "town": "Törökbálint", "road": "", "location": "Hegyalja utca 56.", "lat": 47.428704, "lon": 18.930285}, {"id": 86, "county": "Pest", "town": "Üllő", "road": "", "location": "Zsaróka út", "lat": 47.39546, "lon": 19.35855}, {"id": 87, "county": "Pest", "town": "Üllő", "road": "", "location": "Ócsai út 77.", "lat": 47.37509, "lon": 19.33456}, {"id": 88, "county": "Pest", "town": "Üllő", "road": "", "location": "Pesti út 191.", "lat": 47.38991, "lon": 19.32496}, {"id": 89, "county": "Pest", "town": "Üröm", "road": "", "location": "Rókahegyi út", "lat": 47.592428, "lon": 19.028074}, {"id": 90, "county": "Baranya", "town": "Kozármisleny", "road": "57", "location": "33+725", "lat": 46.054726, "lon": 18.286437}, {"id": 91, "county": "Baranya", "town": "Mecseknádasd", "road": "6", "location": "167+636", "lat": 46.225248, "lon": 18.471075}, {"id": 92, "county": "Baranya", "town": "Pécs", "road": "6", "location": "193+738", "lat": 46.085555, "lon": 18.270215}, {"id": 93, "county": "Baranya", "town": "Pécs", "road": "6", "location": "193+777", "lat": 46.08556, "lon": 18.269658}, {"id": 94, "county": "Baranya", "town": "Sásd", "road": "66", "location": "27+565", "lat": 46.252197, "lon": 18.110912}, {"id": 95, "county": "Baranya", "town": "Szigetvár", "road": "6", "location": "229+282", "lat": 46.048961, "lon": 17.828868}, {"id": 96, "county": "Baranya", "town": "Szigetvár", "road": "67", "location": "3+357", "lat": 46.072207, "lon": 17.814499}, {"id": 97, "county": "Baranya", "town": "Újpetre", "road": "", "location": "Kossuth u. 52.", "lat": 45.93515, "lon": 18.3633}, {"id": 98, "county": "Bács-Kiskun", "town": "Apostag", "road": "51", "location": "74+494", "lat": 46.896494, "lon": 18.984557}, {"id": 99, "county": "Bács-Kiskun", "town": "Baja", "road": "51", "location": "159+319", "lat": 46.1882, "lon": 18.952221}, {"id": 100, "county": "Bács-Kiskun", "town": "Baja", "road": "55", "location": "98+998", "lat": 46.18444, "lon": 18.970706}, {"id": 101, "county": "Bács-Kiskun", "town": "Fülöpszállás", "road": "52", "location": "31+754", "lat": 46.84288, "lon": 19.281463}, {"id": 102, "county": "Bács-Kiskun", "town": "Harta", "road": "51", "location": "51. számú főúti szakaszán", "lat": 46.718108, "lon": 19.022638}, {"id": 103, "county": "Bács-Kiskun", "town": "Kecskemét", "road": "", "location": "Budai u. 133-132.", "lat": 46.92681, "lon": 19.66699}, {"id": 104, "county": "Bács-Kiskun", "town": "Kecskemét", "road": "", "location": "Budai u.", "lat": 46.96364, "lon": 19.64137}, {"id": 105, "county": "Bács-Kiskun", "town": "Kecskemét", "road": "5", "location": "82+592", "lat": 46.926829, "lon": 19.667114}, {"id": 106, "county": "Bács-Kiskun", "town": "Kecskemét", "road": "5", "location": "77 km (bal oldal)", "lat": 46.938026, "lon": 19.65927}, {"id": 107, "county": "Bács-Kiskun", "town": "Kiskőrös", "road": "53", "location": "27+154", "lat": 46.623624, "lon": 19.275881}, {"id": 108, "county": "Bács-Kiskun", "town": "Kiskunhalas", "road": "53", "location": "57+148", "lat": 46.423908, "lon": 19.495894}, {"id": 109, "county": "Bács-Kiskun", "town": "Mélykút", "road": "", "location": "55. számú főút", "lat": 46.219125, "lon": 19.394123}, {"id": 110, "county": "Békés", "town": "Békéscsaba", "road": "44", "location": "129+099", "lat": 46.672022, "lon": 21.176084}, {"id": 111, "county": "Békés", "town": "Békéscsaba", "road": "44", "location": "125+578", "lat": 46.695349, "lon": 21.12126}, {"id": 112, "county": "Békés", "town": "Békéscsaba", "road": "", "location": "Kolozsvári u.25-31", "lat": 46.66837, "lon": 21.06735}, {"id": 113, "county": "Békés", "town": "Békéscsaba", "road": "", "location": "Lencsési út 114-98.", "lat": 46.66561, "lon": 21.12227}, {"id": 114, "county": "Békés", "town": "Gyula", "road": "", "location": "Temesvári út 194.", "lat": 46.637799, "lon": 21.309199}, {"id": 115, "county": "Békés", "town": "Csárdaszállás", "road": "46", "location": "57+675", "lat": 46.862888, "lon": 20.933659}, {"id": 116, "county": "Békés", "town": "Kardos", "road": "44", "location": "89+426", "lat": 46.798685, "lon": 20.71694}, {"id": 117, "county": "Békés", "town": "Körösladány", "road": "47", "location": "89+188", "lat": 46.974806, "lon": 21.088833}, {"id": 118, "county": "Békés", "town": "Orosháza", "road": "474", "location": "5+422", "lat": 46.565743, "lon": 20.669015}, {"id": 119, "county": "Borsod-Abaúj-Zemplén", "town": "Bükkábrány", "road": "3", "location": "152+494", "lat": 47.887306, "lon": 20.683077}, {"id": 120, "county": "Borsod-Abaúj-Zemplén", "town": "Edelény", "road": "27", "location": "11+321", "lat": 48.299726, "lon": 20.745265}, {"id": 121, "county": "Borsod-Abaúj-Zemplén", "town": "Gelej (Mezőkeresztes)", "road": "M3", "location": "142+984", "lat": 47.848851, "lon": 20.746208}, {"id": 122, "county": "Borsod-Abaúj-Zemplén", "town": "Gelej (Mezőkeresztes)", "road": "M3", "location": "142+958", "lat": 47.848632, "lon": 20.746087}, {"id": 123, "county": "Borsod-Abaúj-Zemplén", "town": "Mályi", "road": "3", "location": "173+842", "lat": 48.010172, "lon": 20.826165}, {"id": 124, "county": "Borsod-Abaúj-Zemplén", "town": "Miskolc", "road": "26", "location": "9+348", "lat": 48.183367, "lon": 20.757264}, {"id": 125, "county": "Borsod-Abaúj-Zemplén", "town": "Miskolc", "road": "26", "location": "9+274", "lat": 48.183367, "lon": 20.757264}, {"id": 126, "county": "Borsod-Abaúj-Zemplén", "town": "Miskolc", "road": "26", "location": "0+271", "lat": 48.106272, "lon": 20.789811}, {"id": 127, "county": "Borsod-Abaúj-Zemplén", "town": "Miskolc", "road": "", "location": "Kiss Ernő u. 9-5", "lat": 48.10086, "lon": 20.75249}, {"id": 128, "county": "Borsod-Abaúj-Zemplén", "town": "Miskolc", "road": "26", "location": "0+315", "lat": 48.106705, "lon": 20.78971}, {"id": 129, "county": "Borsod-Abaúj-Zemplén", "town": "Miskolc", "road": "3", "location": "180+624", "lat": 48.074867, "lon": 20.793249}, {"id": 130, "county": "Borsod-Abaúj-Zemplén", "town": "Sátoraljaújhely", "road": "37", "location": "74+567", "lat": 48.38341, "lon": 21.652991}, {"id": 131, "county": "Borsod-Abaúj-Zemplén", "town": "Ózd", "road": "21", "location": "65+758", "lat": 48.204344, "lon": 20.263373}, {"id": 132, "county": "Csongrád-Csanád", "town": "Hódmezővásárhely", "road": "45", "location": "50+068", "lat": 46.434576, "lon": 20.318311}, {"id": 133, "county": "Csongrád-Csanád", "town": "Hódmezővásárhely", "road": "", "location": "Jókai utca 48.", "lat": 46.428704, "lon": 20.326282}, {"id": 134, "county": "Csongrád-Csanád", "town": "Kistelek", "road": "5", "location": "141+626", "lat": 46.464798, "lon": 19.985007}, {"id": 135, "county": "Csongrád-Csanád", "town": "Szeged", "road": "55", "location": "1+457", "lat": 46.25372, "lon": 20.120461}, {"id": 136, "county": "Csongrád-Csanád", "town": "Szeged", "road": "43", "location": "1+630", "lat": 46.25981, "lon": 20.162527}, {"id": 137, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Gábor Áron u. 65.", "lat": 46.26942, "lon": 20.18104}, {"id": 138, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Mátyás király tér 18.", "lat": 46.2398, "lon": 20.13546}, {"id": 139, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Fő fasor 113.", "lat": 46.24156, "lon": 20.18356}, {"id": 140, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Tabán u. 2.", "lat": 46.25865, "lon": 20.16747}, {"id": 141, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Szerb u. 26.", "lat": 46.21781, "lon": 20.19739}, {"id": 142, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Szerb u. 182.", "lat": 46.204353, "lon": 20.195001}, {"id": 143, "county": "Csongrád-Csanád", "town": "Szeged", "road": "5405", "location": "Dorozsmai u.", "lat": 46.266392, "lon": 20.11033}, {"id": 144, "county": "Csongrád-Csanád", "town": "Szeged", "road": "47", "location": "220+053", "lat": 46.277743, "lon": 20.167053}, {"id": 145, "county": "Csongrád-Csanád", "town": "Szeged", "road": "5", "location": "166+412", "lat": 46.266349, "lon": 20.110308}, {"id": 146, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Budai Nagy Antal utca 101.", "lat": 46.259386, "lon": 20.184353}, {"id": 147, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Felső Tisza-part 25.", "lat": 46.258445, "lon": 20.16526}, {"id": 148, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Vinkler László út 32.", "lat": 46.281442, "lon": 20.119869}, {"id": 149, "county": "Csongrád-Csanád", "town": "Szeged", "road": "", "location": "Keresztöltés utca 20/a", "lat": 46.26355, "lon": 20.16958}, {"id": 150, "county": "Fejér", "town": "Aba", "road": "63", "location": "75+023", "lat": 47.036645, "lon": 18.535269}, {"id": 151, "county": "Fejér", "town": "Balatonbozsok", "road": "64", "location": "35+449", "lat": 46.95503, "lon": 18.218817}, {"id": 152, "county": "Fejér", "town": "Baracska", "road": "7", "location": "37+365", "lat": 47.279758, "lon": 18.749032}, {"id": 153, "county": "Fejér", "town": "Bicske", "road": "M1", "location": "36+700", "lat": 47.509485, "lon": 18.620603}, {"id": 154, "county": "Fejér", "town": "Dunaújváros", "road": "6", "location": "75+747", "lat": 46.916138, "lon": 18.92812}, {"id": 155, "county": "Fejér", "town": "Enying", "road": "64", "location": "Fő utca", "lat": 46.955023, "lon": 18.218872}, {"id": 156, "county": "Fejér", "town": "Iváncsa", "road": "", "location": "Fő utca 61.", "lat": 47.151046, "lon": 18.826743}, {"id": 157, "county": "Fejér", "town": "Iváncsa", "road": "", "location": "Hunyadi utca 253.", "lat": 47.170457, "lon": 18.816602}, {"id": 158, "county": "Fejér", "town": "Söréd", "road": "81", "location": "18+174", "lat": 47.31947, "lon": 18.279249}, {"id": 159, "county": "Fejér", "town": "Székesfehérvár", "road": "M7", "location": "60+090", "lat": 47.172826, "lon": 18.468576}, {"id": 160, "county": "Fejér", "town": "Székesfehérvár", "road": "M7", "location": "60+064", "lat": 47.172966, "lon": 18.46885}, {"id": 161, "county": "Fejér", "town": "Székesfehérvár", "road": "7", "location": "65+818", "lat": 47.198013, "lon": 18.442009}, {"id": 162, "county": "Fejér", "town": "Székesfehérvár", "road": "", "location": "Szent Flórián krt.", "lat": 47.21392, "lon": 18.411264}, {"id": 163, "county": "Győr-Moson-Sopron", "town": "Abda", "road": "1", "location": "133+296", "lat": 47.693917, "lon": 17.54947}, {"id": 164, "county": "Győr-Moson-Sopron", "town": "Börcs", "road": "M1", "location": "131+600", "lat": 47.690782, "lon": 17.522998}, {"id": 165, "county": "Győr-Moson-Sopron", "town": "Fertőboz", "road": "", "location": "Fő utca 69.", "lat": 47.637218, "lon": 16.6959}, {"id": 166, "county": "Győr-Moson-Sopron", "town": "Fertőhomok", "road": "", "location": "Akác u. 44.", "lat": 47.62072, "lon": 16.76449}, {"id": 167, "county": "Győr-Moson-Sopron", "town": "Fertőszentmiklós", "road": "", "location": "Rákóczi Ferenc u. 71.", "lat": 47.59493, "lon": 16.86898}, {"id": 168, "county": "Győr-Moson-Sopron", "town": "Fertőszentmiklós", "road": "", "location": "Vadász utca 14.", "lat": 47.578645, "lon": 16.876409}, {"id": 169, "county": "Győr-Moson-Sopron", "town": "Fertőszentmiklós", "road": "", "location": "Újtelep utca 12.", "lat": 47.572474, "lon": 16.88243}, {"id": 170, "county": "Győr-Moson-Sopron", "town": "Győr", "road": "", "location": "Bárka u.", "lat": 47.70197, "lon": 17.645}, {"id": 171, "county": "Győr-Moson-Sopron", "town": "Hegykő", "road": "", "location": "Kossuth Lajos u. 44.", "lat": 47.62135, "lon": 16.78766}, {"id": 172, "county": "Győr-Moson-Sopron", "town": "Károlyháza", "road": "M1", "location": "1/157+195", "lat": 47.849109, "lon": 17.27025}, {"id": 173, "county": "Győr-Moson-Sopron", "town": "Lövő", "road": "84", "location": "95+503", "lat": 47.502844, "lon": 16.780645}, {"id": 174, "county": "Győr-Moson-Sopron", "town": "Mosonmagyaróvár", "road": "86", "location": "185+705", "lat": 47.856128, "lon": 17.264388}, {"id": 175, "county": "Győr-Moson-Sopron", "town": "Mosonmagyaróvár", "road": "", "location": "161+043", "lat": 47.853141, "lon": 17.279949}, {"id": 176, "county": "Győr-Moson-Sopron", "town": "Mosonmagyaróvár", "road": "M1", "location": "157+200", "lat": 47.839011, "lon": 17.265893}, {"id": 177, "county": "Győr-Moson-Sopron", "town": "Nagycenk", "road": "", "location": "Kiscenki utca 22.", "lat": 47.60888, "lon": 16.708242}, {"id": 178, "county": "Győr-Moson-Sopron", "town": "Nagyszentjános", "road": "M1", "location": "104+200", "lat": 47.6844, "lon": 17.837839}, {"id": 179, "county": "Győr-Moson-Sopron", "town": "Sopron", "road": "84", "location": "127+960", "lat": 47.736864, "lon": 16.549398}, {"id": 180, "county": "Győr-Moson-Sopron", "town": "Újkér", "road": "", "location": "Soproni utca 26.", "lat": 47.46163, "lon": 16.81221}, {"id": 181, "county": "Győr-Moson-Sopron", "town": "Vitnyéd", "road": "85", "location": "46+842", "lat": 47.587309, "lon": 16.982976}, {"id": 182, "county": "Hajdú-Bihar", "town": "Berettyóújfalú", "road": "47", "location": "45+710", "lat": 47.150768, "lon": 21.494978}, {"id": 183, "county": "Hajdú-Bihar", "town": "Berettyóújfalú", "road": "", "location": "Honvéd utca 21.", "lat": 47.238873, "lon": 21.534977}, {"id": 184, "county": "Hajdú-Bihar", "town": "Bocskaikert", "road": "4", "location": "237+885", "lat": 47.638981, "lon": 21.659109}, {"id": 185, "county": "Hajdú-Bihar", "town": "Debrecen", "road": "47", "location": "4+742", "lat": 47.48933, "lon": 21.632533}, {"id": 186, "county": "Hajdú-Bihar", "town": "Debrecen", "road": "33", "location": "104+545", "lat": 47.546247, "lon": 21.569829}, {"id": 187, "county": "Hajdú-Bihar", "town": "Debrecen", "road": "35", "location": "76+836", "lat": 47.578073, "lon": 21.590622}, {"id": 188, "county": "Hajdú-Bihar", "town": "Debrecen", "road": "", "location": "Szabó Kálmán u. 19.", "lat": 47.51799, "lon": 21.63623}, {"id": 189, "county": "Hajdú-Bihar", "town": "Debrecen", "road": "", "location": "Budai Nagy Antal u.139.", "lat": 47.54344, "lon": 21.65856}, {"id": 190, "county": "Hajdú-Bihar", "town": "Debrecen", "road": "", "location": "Töhötöm utca – Maros utca kereszteződése", "lat": 47.537924, "lon": 21.601212}, {"id": 191, "county": "Hajdú-Bihar", "town": "Furta", "road": "47", "location": "", "lat": 47.150222, "lon": 21.494417}, {"id": 192, "county": "Hajdú-Bihar", "town": "Püspökladány", "road": "42", "location": "1+707", "lat": 47.315325, "lon": 21.123963}, {"id": 193, "county": "Hajdú-Bihar", "town": "Püspökladány", "road": "4", "location": "179+893", "lat": 47.332151, "lon": 21.127139}, {"id": 194, "county": "Hajdú-Bihar", "town": "Tépe", "road": "47", "location": "27+053", "lat": 47.302916, "lon": 21.556958}, {"id": 195, "county": "Heves", "town": "Eger", "road": "25", "location": "11+965", "lat": 47.880992, "lon": 20.381692}, {"id": 196, "county": "Heves", "town": "Eger", "road": "24", "location": "60+191", "lat": 47.91012, "lon": 20.358337}, {"id": 197, "county": "Heves", "town": "Eger", "road": "", "location": "Vecseyvölgy utca 84.", "lat": 47.910902, "lon": 20.391192}, {"id": 198, "county": "Heves", "town": "Eger", "road": "", "location": "Árpád utca 2.", "lat": 47.891841, "lon": 20.376454}, {"id": 199, "county": "Heves", "town": "Gyöngyös", "road": "3", "location": "81+085", "lat": 47.773959, "lon": 19.925026}, {"id": 200, "county": "Heves", "town": "Hatvan", "road": "", "location": "Horváth Mihály út 4.", "lat": 47.66663, "lon": 19.68742}, {"id": 201, "county": "Heves", "town": "Kápolna", "road": "3", "location": "109+918", "lat": 47.759477, "lon": 20.244569}, {"id": 202, "county": "Heves", "town": "Nagyfüged", "road": "M3", "location": "88+048", "lat": 47.705471, "lon": 20.081286}, {"id": 203, "county": "Heves", "town": "Nagyfüged", "road": "M3", "location": "88+074", "lat": 47.705504, "lon": 20.081629}, {"id": 204, "county": "Jász-Nagykun-Szolnok", "town": "Cserkeszőlő", "road": "44", "location": "43 ksz 71 m", "lat": 46.862986, "lon": 20.204283}, {"id": 205, "county": "Jász-Nagykun-Szolnok", "town": "Jászalsószentgyörgy", "road": "32", "location": "50+219", "lat": 47.364398, "lon": 20.093114}, {"id": 206, "county": "Jász-Nagykun-Szolnok", "town": "Jászberény", "road": "32", "location": "25+155", "lat": 47.515163, "lon": 19.902168}, {"id": 207, "county": "Jász-Nagykun-Szolnok", "town": "Jászberény", "road": "", "location": "Kossuth Lajos utca 87.", "lat": 47.494404, "lon": 19.902319}, {"id": 208, "county": "Jász-Nagykun-Szolnok", "town": "Karcag", "road": "3401", "location": "3+877", "lat": 47.329112, "lon": 20.90408}, {"id": 209, "county": "Jász-Nagykun-Szolnok", "town": "Kunhegyes", "road": "34", "location": "38+671", "lat": 47.356946, "lon": 20.624332}, {"id": 210, "county": "Jász-Nagykun-Szolnok", "town": "Kunszentmárton", "road": "45", "location": "1+893", "lat": 46.835641, "lon": 20.292561}, {"id": 211, "county": "Jász-Nagykun-Szolnok", "town": "Öcsöd", "road": "44", "location": "61+693", "lat": 46.899849, "lon": 20.394629}, {"id": 212, "county": "Jász-Nagykun-Szolnok", "town": "Rákóczifalva", "road": "", "location": "Szent László Király út 56.", "lat": 47.093697, "lon": 20.232648}, {"id": 213, "county": "Jász-Nagykun-Szolnok", "town": "Szolnok", "road": "", "location": "Kertész u. 94.", "lat": 47.13879, "lon": 20.20755}, {"id": 214, "county": "Jász-Nagykun-Szolnok", "town": "Szolnok", "road": "32", "location": "73+775", "lat": 47.175091, "lon": 20.176526}, {"id": 215, "county": "Jász-Nagykun-Szolnok", "town": "Szolnok", "road": "3225", "location": "0+400", "lat": 47.168964, "lon": 20.20342}, {"id": 216, "county": "Jász-Nagykun-Szolnok", "town": "Szolnok", "road": "4625", "location": "3+173", "lat": 47.153557, "lon": 20.164968}, {"id": 217, "county": "Jász-Nagykun-Szolnok", "town": "Törökszentmiklós", "road": "46", "location": "2+009", "lat": 47.165942, "lon": 20.428589}, {"id": 218, "county": "Komárom-Esztergom", "town": "Ács", "road": "M1", "location": "91+600", "lat": 47.683189, "lon": 18.004071}, {"id": 219, "county": "Komárom-Esztergom", "town": "Ászár", "road": "81", "location": "49+664", "lat": 47.512171, "lon": 17.999449}, {"id": 220, "county": "Komárom-Esztergom", "town": "Komárom", "road": "1", "location": "80+847", "lat": 47.734297, "lon": 18.190604}, {"id": 221, "county": "Komárom-Esztergom", "town": "Nyergesújfalú", "road": "10", "location": "48+313", "lat": 47.752641, "lon": 18.611463}, {"id": 222, "county": "Komárom-Esztergom", "town": "Nyergesújfalú", "road": "", "location": "Kossuth Lajos u. 159.", "lat": 47.75958, "lon": 18.56164}, {"id": 223, "county": "Komárom-Esztergom", "town": "Tát", "road": "10", "location": "44+145", "lat": 47.738297, "lon": 18.661466}, {"id": 224, "county": "Komárom-Esztergom", "town": "Tata", "road": "1", "location": "64+250", "lat": 47.646116, "lon": 18.331549}, {"id": 225, "county": "Komárom-Esztergom", "town": "Tata", "road": "", "location": "Táncsics Mihály u.", "lat": 47.64079, "lon": 18.30853}, {"id": 226, "county": "Komárom-Esztergom", "town": "Tata", "road": "", "location": "Május 1. út – Nagykert utca kereszteződése", "lat": 47.641657, "lon": 18.308778}, {"id": 227, "county": "Komárom-Esztergom", "town": "Tatabánya", "road": "1", "location": "53+722", "lat": 47.575099, "lon": 18.413768}, {"id": 228, "county": "Komárom-Esztergom", "town": "Vértesszőlős", "road": "M1", "location": "63+800", "lat": 47.613117, "lon": 18.352662}, {"id": 229, "county": "Nógrád", "town": "Bátonyterenye", "road": "21", "location": "41 ksz 818 m", "lat": 47.995706, "lon": 19.819457}, {"id": 230, "county": "Nógrád", "town": "Érsekvadkert", "road": "22", "location": "7+617", "lat": 47.992907, "lon": 19.196496}, {"id": 231, "county": "Nógrád", "town": "Mátraterenye", "road": "23", "location": "12+808", "lat": 48.010096, "lon": 19.972821}, {"id": 232, "county": "Nógrád", "town": "Salgótarján", "road": "2307", "location": "3+473", "lat": 48.094532, "lon": 19.800646}, {"id": 233, "county": "Nógrád", "town": "Salgótarján", "road": "21", "location": "56+500", "lat": 48.121734, "lon": 19.804504}, {"id": 234, "county": "Nógrád", "town": "Szécsény", "road": "22", "location": "39+343", "lat": 48.081845, "lon": 19.508629}, {"id": 235, "county": "Nógrád", "town": "Szendehely-Katalinpuszta", "road": "2", "location": "43+714", "lat": 47.842803, "lon": 19.098315}, {"id": 236, "county": "Somogy", "town": "Balatonboglár", "road": "7", "location": "142+400", "lat": 46.779576, "lon": 17.656638}, {"id": 237, "county": "Somogy", "town": "Balatonföldvár", "road": "7", "location": "Budapesti ú 35.", "lat": 46.850996, "lon": 17.882997}, {"id": 238, "county": "Somogy", "town": "Balatonszárszó", "road": "7", "location": "Kossuth Lajos utca", "lat": 46.827571, "lon": 17.838918}, {"id": 239, "county": "Somogy", "town": "Kaposvár", "road": "610", "location": "5+335", "lat": 46.362245, "lon": 17.816792}, {"id": 240, "county": "Somogy", "town": "Kaposvár", "road": "67", "location": "39+673", "lat": 46.368391, "lon": 17.782562}, {"id": 241, "county": "Somogy", "town": "Kaposvár", "road": "6505", "location": "Guba Sándor utca 40.", "lat": 46.385048, "lon": 17.826456}, {"id": 242, "county": "Somogy", "town": "Kaposvár", "road": "", "location": "Kaposfüredi út 221.", "lat": 46.41787, "lon": 17.77692}, {"id": 243, "county": "Somogy", "town": "Kaposvár", "road": "", "location": "Kaposfüredi út 52.", "lat": 46.40527, "lon": 17.77945}, {"id": 244, "county": "Somogy", "town": "Kéthely", "road": "68", "location": "89+652", "lat": 46.653269, "lon": 17.391557}, {"id": 245, "county": "Somogy", "town": "Kőröshegy", "road": "6505", "location": "Kaposvári utca", "lat": 46.822291, "lon": 17.905395}, {"id": 246, "county": "Somogy", "town": "Kőröshegy", "road": "6505", "location": "Petőfi Sándor utca", "lat": 46.831326, "lon": 17.900646}, {"id": 247, "county": "Somogy", "town": "Ságvár", "road": "65", "location": "75+726", "lat": 46.834879, "lon": 18.102801}, {"id": 248, "county": "Somogy", "town": "Siófok", "road": "", "location": "Bajcsy-Zsilinszky u. 172.", "lat": 46.90819, "lon": 18.06969}, {"id": 249, "county": "Somogy", "town": "Somogytúr", "road": "67", "location": "Táncsics Mihály utca", "lat": 46.725474, "lon": 17.776026}, {"id": 250, "county": "Somogy", "town": "Visz", "road": "67", "location": "81+007", "lat": 46.726204, "lon": 17.776029}, {"id": 251, "county": "Szabolcs-Szatmár-Bereg", "town": "Levelek", "road": "", "location": "József Attila u. 64.", "lat": 47.97323, "lon": 21.97848}, {"id": 252, "county": "Szabolcs-Szatmár-Bereg", "town": "Mátészalka", "road": "49", "location": "16+736", "lat": 47.959892, "lon": 22.315211}, {"id": 253, "county": "Szabolcs-Szatmár-Bereg", "town": "Nyíregyháza", "road": "", "location": "Szegfű u. 14-2.", "lat": 47.95765, "lon": 21.72175}, {"id": 254, "county": "Szabolcs-Szatmár-Bereg", "town": "Nyíregyháza", "road": "M3", "location": "228+775", "lat": 47.886787, "lon": 21.738176}, {"id": 255, "county": "Szabolcs-Szatmár-Bereg", "town": "Nyíregyháza", "road": "M3", "location": "228+801", "lat": 47.886833, "lon": 21.738517}, {"id": 256, "county": "Szabolcs-Szatmár-Bereg", "town": "Nyíregyháza", "road": "41", "location": "1+798", "lat": 47.951864, "lon": 21.740634}, {"id": 257, "county": "Szabolcs-Szatmár-Bereg", "town": "Nyíregyháza", "road": "4", "location": "276+064", "lat": 47.962746, "lon": 21.725054}, {"id": 258, "county": "Szabolcs-Szatmár-Bereg", "town": "Nyíregyháza", "road": "4", "location": "276+149", "lat": 47.963178, "lon": 21.724998}, {"id": 259, "county": "Szabolcs-Szatmár-Bereg", "town": "Újfehértó", "road": "", "location": "Nyíregyházi út 78.", "lat": 47.820591, "lon": 21.698915}, {"id": 260, "county": "Tolna", "town": "Bogyiszló", "road": "M9", "location": "14+539", "lat": 46.366357, "lon": 18.888244}, {"id": 261, "county": "Tolna", "town": "Bonyhád", "road": "6", "location": "157+383", "lat": 46.296844, "lon": 18.538947}, {"id": 262, "county": "Tolna", "town": "Dombóvár", "road": "611", "location": "0+491", "lat": 46.378805, "lon": 18.130994}, {"id": 263, "county": "Tolna", "town": "Dunaföldvár", "road": "6", "location": "88+425", "lat": 46.801953, "lon": 18.917606}, {"id": 264, "county": "Tolna", "town": "Hőgyész", "road": "65", "location": "26+875", "lat": 46.498706, "lon": 18.415953}, {"id": 265, "county": "Tolna", "town": "Nagydorog", "road": "63", "location": "26+231", "lat": 46.627676, "lon": 18.65635}, {"id": 266, "county": "Tolna", "town": "Paks", "road": "", "location": "Cecei út 27.", "lat": 46.68036, "lon": 18.80686}, {"id": 267, "county": "Tolna", "town": "Pörböly", "road": "55", "location": "112+103", "lat": 46.207873, "lon": 18.82164}, {"id": 268, "county": "Tolna", "town": "Szekszárd", "road": "56", "location": "7+926", "lat": 46.311822, "lon": 18.694744}, {"id": 269, "county": "Vas", "town": "Káld", "road": "84", "location": "49+922", "lat": 47.165803, "lon": 17.050097}, {"id": 270, "county": "Vas", "town": "Kám", "road": "87", "location": "0+686", "lat": 47.103373, "lon": 16.871698}, {"id": 271, "county": "Vas", "town": "Körmend", "road": "M80", "location": "", "lat": 47.027135, "lon": 16.59543}, {"id": 272, "county": "Vas", "town": "Sárvár", "road": "84", "location": "65+100", "lat": 47.269588, "lon": 16.935132}, {"id": 273, "county": "Vas", "town": "Sárvár", "road": "84", "location": "", "lat": 47.253466, "lon": 16.970238}, {"id": 274, "county": "Vas", "town": "Sitke", "road": "84", "location": "", "lat": 47.25278, "lon": 16.97043}, {"id": 275, "county": "Vas", "town": "Szombathely", "road": "87", "location": "", "lat": 47.2291, "lon": 16.65583}, {"id": 276, "county": "Vas", "town": "Szombathely", "road": "86", "location": "75+880", "lat": 47.210333, "lon": 16.638731}, {"id": 277, "county": "Vas", "town": "Vasszécseny", "road": "87", "location": "14+039", "lat": 47.181653, "lon": 16.747736}, {"id": 278, "county": "Veszprém", "town": "Ajkarendek", "road": "8", "location": "81+369", "lat": 47.41908, "lon": 17.570762}, {"id": 279, "county": "Veszprém", "town": "Badacsonytördemic", "road": "71", "location": "81 km", "lat": 46.791905, "lon": 17.473169}, {"id": 280, "county": "Veszprém", "town": "Balatonfüred", "road": "71", "location": "39+677", "lat": 46.950926, "lon": 17.886841}, {"id": 281, "county": "Veszprém", "town": "Balatonkenese", "road": "71", "location": "10+677", "lat": 47.03302, "lon": 18.111391}, {"id": 282, "county": "Veszprém", "town": "Eplény", "road": "82", "location": "13+564", "lat": 47.210658, "lon": 17.913323}, {"id": 283, "county": "Veszprém", "town": "Farkasgyepű", "road": "", "location": "Petőfi Sándor u. 23.", "lat": 47.20389, "lon": 17.63003}, {"id": 284, "county": "Veszprém", "town": "Gyulafirátót", "road": "", "location": "Zirci út 89.", "lat": 47.148293, "lon": 17.947455}, {"id": 285, "county": "Veszprém", "town": "Hárskút", "road": "", "location": "Szemere László u. 29.", "lat": 47.1809, "lon": 17.80779}, {"id": 286, "county": "Veszprém", "town": "Kapolcs", "road": "", "location": "Kossuth u. 12.", "lat": 46.95368, "lon": 17.60371}, {"id": 287, "county": "Veszprém", "town": "Királyszentistván", "road": "", "location": "7202. út", "lat": 47.109342, "lon": 17.995579}, {"id": 288, "county": "Veszprém", "town": "Litér", "road": "72", "location": "4+255", "lat": 47.100934, "lon": 18.011792}, {"id": 289, "county": "Veszprém", "town": "Monostorapáti", "road": "", "location": "Petőfi utca 79.", "lat": 46.924806, "lon": 17.552758}, {"id": 290, "county": "Veszprém", "town": "Nemesvámos", "road": "", "location": "Kossuth Lajos utca 321.", "lat": 47.049316, "lon": 17.879016}, {"id": 291, "county": "Veszprém", "town": "Nemesvita", "road": "84", "location": "4+128", "lat": 46.836279, "lon": 17.373422}, {"id": 292, "county": "Veszprém", "town": "Nyárád", "road": "834", "location": "8+736", "lat": 47.281311, "lon": 17.351505}, {"id": 293, "county": "Veszprém", "town": "Pápa", "road": "", "location": "Somlai út 33.", "lat": 47.32054, "lon": 17.46816}, {"id": 294, "county": "Veszprém", "town": "Pápa", "road": "", "location": "Gróf út 15-23", "lat": 47.33315, "lon": 17.4748}, {"id": 295, "county": "Veszprém", "town": "Pápa", "road": "83", "location": "19+656", "lat": 47.278369, "lon": 17.52328}, {"id": 296, "county": "Veszprém", "town": "Sümeg", "road": "84", "location": "22+354", "lat": 46.984008, "lon": 17.286199}, {"id": 297, "county": "Veszprém", "town": "Tapolca", "road": "", "location": "Keszthelyi út", "lat": 46.88244, "lon": 17.419491}, {"id": 298, "county": "Veszprém", "town": "Tapolca", "road": "", "location": "Sümegi út 33.", "lat": 46.885451, "lon": 17.42867}, {"id": 299, "county": "Veszprém", "town": "Tapolca", "road": "", "location": "Juhász Gyula utca", "lat": 46.884854, "lon": 17.44848}, {"id": 300, "county": "Veszprém", "town": "Tapolca", "road": "", "location": "Május 1. utca", "lat": 46.884334, "lon": 17.426472}, {"id": 301, "county": "Veszprém", "town": "Tapolca", "road": "", "location": "József Attila utca", "lat": 46.887588, "lon": 17.431614}, {"id": 302, "county": "Veszprém", "town": "Tapolca", "road": "", "location": "Pacsirta utca", "lat": 46.888706, "lon": 17.441773}, {"id": 303, "county": "Veszprém", "town": "Tótvázsony", "road": "77", "location": "10+819", "lat": 47.019185, "lon": 17.78513}, {"id": 304, "county": "Veszprém", "town": "Uzsa", "road": "84", "location": "", "lat": 46.907358, "lon": 17.340507}, {"id": 305, "county": "Veszprém", "town": "Várpalota", "road": "", "location": "Tési út", "lat": 47.223756, "lon": 18.15047}, {"id": 306, "county": "Veszprém", "town": "Veszprém", "road": "", "location": "Zirci u. 80-62.", "lat": 47.14815, "lon": 17.94722}, {"id": 307, "county": "Zala", "town": "Döbröce", "road": "", "location": "Új u.", "lat": 46.93747, "lon": 17.18702}, {"id": 308, "county": "Zala", "town": "Kalócfa", "road": "", "location": "Kossuth Lajos u. 44.", "lat": 46.75794, "lon": 16.56205}, {"id": 309, "county": "Zala", "town": "Lenti", "road": "75", "location": "64+604", "lat": 46.622197, "lon": 16.525465}, {"id": 310, "county": "Zala", "town": "Nagykanizsa", "road": "61", "location": "190+931", "lat": 46.447913, "lon": 17.025635}, {"id": 311, "county": "Zala", "town": "Nagykanizsa", "road": "", "location": "Teleki u. 58.", "lat": 46.45348, "lon": 17.00368}, {"id": 312, "county": "Zala", "town": "Nova", "road": "75", "location": "50+154", "lat": 46.685912, "lon": 16.68164}, {"id": 313, "county": "Zala", "town": "Vonyarcvashegy", "road": "71", "location": "97+340", "lat": 46.760544, "lon": 17.328331}, {"id": 314, "county": "Zala", "town": "Zalaapáti", "road": "75", "location": "10+369", "lat": 46.726746, "lon": 17.114232}, {"id": 315, "county": "Zala", "town": "Zalabaksa", "road": "86", "location": "13+955", "lat": 46.702066, "lon": 16.549273}, {"id": 316, "county": "Zala", "town": "Zalaegerszeg", "road": "", "location": "Belső Elkerülő u.", "lat": 46.84836, "lon": 16.83791}, {"id": 317, "county": "Zala", "town": "Zalaegerszeg", "road": "76", "location": "", "lat": 46.83753, "lon": 16.89379}, {"id": 318, "county": "Zala", "town": "Zalaegerszeg", "road": "74", "location": "52+192", "lat": 46.865168, "lon": 16.853709}, {"id": 319, "county": "Zala", "town": "Zalasárszeg", "road": "7", "location": "199+739", "lat": 46.49286, "lon": 17.079483}, {"id": 320, "county": "Zala", "town": "Zalaszentbalázs", "road": "74", "location": "17+070", "lat": 46.584433, "lon": 16.919088}];
+</script>
+<script>
+(function(){
+  function showError(msg){
+    const el = document.getElementById('errorBanner');
+    if(el){ el.style.display='block'; el.textContent = msg; }
+  }
+  window.addEventListener('error', function(e){
+    showError('Hiba történt: ' + (e.message || 'ismeretlen hiba'));
+  });
+
+  if (typeof L === 'undefined'){
+    showError('A térkép könyvtár (Leaflet) nem töltött be. Ellenőrizd az internetkapcsolatot.');
+    return;
+  }
+
+  const listEl = document.getElementById('list');
+  const searchEl = document.getElementById('search');
+  const filtersEl = document.getElementById('county-filters');
+  const subtitleEl = document.getElementById('subtitle');
+  const statPill = document.getElementById('statPill');
+  const sidebar = document.getElementById('sidebar');
+  const menuToggle = document.getElementById('menuToggle');
+
+  const cams = (typeof CAMERAS !== 'undefined') ? CAMERAS : [];
+  if (cams.length === 0){
+    showError('Nem sikerült betölteni a kamera adatokat.');
+  }
+
+  subtitleEl.textContent = 'Magyarország · ' + cams.length + ' fix sebességmérő kamera';
+  statPill.textContent = cams.length + ' kamera';
+
+  menuToggle.addEventListener('click', () => sidebar.classList.toggle('open'));
+
+  // ---- Map init ----
+  const map = L.map('map', { zoomControl: true, minZoom: 6, maxZoom: 18 })
+    .setView([47.15, 19.5], 7.4);
+
+  // Some tile providers get blocked/rate-limited on certain mobile networks
+  // or webviews. Try a chain of providers and auto-switch if one fails to load.
+  const TILE_PROVIDERS = [
+    { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', subdomains: 'abc', attr: '&copy; OpenStreetMap contributors' },
+    { url: 'https://tile.openstreetmap.de/{z}/{x}/{y}.png', subdomains: '', attr: '&copy; OpenStreetMap contributors' },
+    { url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', subdomains: '', attr: '&copy; Esri' },
+    { url: 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', subdomains: 'abcd', attr: '&copy; OpenStreetMap &copy; CARTO' }
+  ];
+  let providerIdx = 0;
+  let currentTileLayer = null;
+  let tileErrorCount = 0;
+  let switchedAlready = false;
+
+  function loadTileProvider(idx){
+    if (currentTileLayer){ map.removeLayer(currentTileLayer); }
+    const p = TILE_PROVIDERS[idx];
+    tileErrorCount = 0;
+    switchedAlready = false;
+    currentTileLayer = L.tileLayer(p.url, {
+      attribution: p.attr,
+      subdomains: p.subdomains,
+      maxZoom: 19,
+      crossOrigin: true
+    });
+    currentTileLayer.on('tileerror', () => {
+      tileErrorCount++;
+      // if a bunch of tiles fail quickly, this provider is likely blocked -> try next
+      if (tileErrorCount >= 4 && !switchedAlready && idx < TILE_PROVIDERS.length - 1){
+        switchedAlready = true;
+        loadTileProvider(idx + 1);
+      }
+    });
+    currentTileLayer.addTo(map);
+  }
+  loadTileProvider(0);
+
+  // Force Leaflet to recalculate size in case container was 0x0 at init time
+  // (mobile browsers can be slower to settle viewport size than desktop)
+  [100, 400, 900, 1800].forEach(ms => setTimeout(() => map.invalidateSize(), ms));
+  window.addEventListener('resize', () => map.invalidateSize());
+  window.addEventListener('load', () => map.invalidateSize());
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) map.invalidateSize();
+  });
+
+  const cluster = L.markerClusterGroup({
+    maxClusterRadius: 45,
+    iconCreateFunction: function(c){
+      const count = c.getChildCount();
+      return L.divIcon({
+        html: '<div style="background:#1a2235;border:2px solid #ffb020;color:#ffb020;' +
+              'width:34px;height:34px;border-radius:50%;display:flex;align-items:center;' +
+              'justify-content:center;font-family:JetBrains Mono,monospace;font-size:12px;' +
+              'font-weight:600;box-shadow:0 0 10px rgba(255,176,32,0.35);">' + count + '</div>',
+        className: '', iconSize: [34,34]
+      });
+    }
+  });
+
+  function pinIcon(){
+    return L.divIcon({
+      className: '',
+      html: '<div class="marker-pin"></div>',
+      iconSize: [14,14],
+      iconAnchor: [7,14]
+    });
+  }
+
+  const markerById = {};
+
+  cams.forEach(cam => {
+    const marker = L.marker([cam.lat, cam.lon], { icon: pinIcon() });
+    const roadLine = cam.road ? ('Út: <b>' + escapeHtml(cam.road) + '</b>') : '';
+    const locLine = cam.location ? escapeHtml(cam.location) : '';
+    marker.bindPopup(
+      '<div class="popup-town">' + escapeHtml(cam.town) + '</div>' +
+      (locLine ? '<div class="popup-line">' + locLine + '</div>' : '') +
+      (roadLine ? '<div class="popup-line">' + roadLine + '</div>' : '') +
+      '<div class="popup-line">Vármegye: ' + escapeHtml(cam.county) + '</div>' +
+      '<div class="popup-coords">' + cam.lat.toFixed(6) + ', ' + cam.lon.toFixed(6) + '</div>'
+    );
+    cluster.addLayer(marker);
+    markerById[cam.id] = marker;
+  });
+  map.addLayer(cluster);
+
+  function escapeHtml(s){
+    return (s||'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  // ---- County filter chips ----
+  const countyCounts = {};
+  cams.forEach(c => { countyCounts[c.county] = (countyCounts[c.county]||0)+1; });
+  const counties = Object.keys(countyCounts).sort((a,b)=>a.localeCompare(b,'hu'));
+
+  let activeCounty = null;
+
+  const allChip = document.createElement('div');
+  allChip.className = 'chip active';
+  allChip.textContent = 'Összes (' + cams.length + ')';
+  allChip.addEventListener('click', () => { activeCounty = null; refresh(); });
+  filtersEl.appendChild(allChip);
+
+  counties.forEach(county => {
+    const chip = document.createElement('div');
+    chip.className = 'chip';
+    chip.textContent = county + ' (' + countyCounts[county] + ')';
+    chip.addEventListener('click', () => { activeCounty = county; refresh(); });
+    chip.dataset.county = county;
+    filtersEl.appendChild(chip);
+  });
+
+  function setActiveChip(){
+    [...filtersEl.children].forEach(ch => {
+      const isAll = ch === allChip;
+      ch.classList.toggle('active', isAll ? activeCounty === null : ch.dataset.county === activeCounty);
+    });
+  }
+
+  // ---- List rendering + search ----
+  function getFiltered(){
+    const q = searchEl.value.trim().toLowerCase();
+    return cams.filter(c => {
+      if (activeCounty && c.county !== activeCounty) return false;
+      if (!q) return true;
+      const hay = (c.town + ' ' + c.road + ' ' + c.location + ' ' + c.county).toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function renderList(items){
+    listEl.innerHTML = '';
+    document.getElementById('list-header').textContent = 'Találatok (' + items.length + ')';
+    const frag = document.createDocumentFragment();
+    items.slice(0, 400).forEach(cam => {
+      const div = document.createElement('div');
+      div.className = 'cam-item';
+      div.innerHTML =
+        '<div class="cam-town">' + escapeHtml(cam.town) + '</div>' +
+        '<div class="cam-detail">' + escapeHtml([cam.road, cam.location].filter(Boolean).join(' · ') || '—') + '</div>' +
+        '<span class="cam-county">' + escapeHtml(cam.county) + '</span>';
+      div.addEventListener('click', () => {
+        map.setView([cam.lat, cam.lon], 15, { animate: true });
+        const m = markerById[cam.id];
+        cluster.zoomToShowLayer(m, () => m.openPopup());
+        if (window.innerWidth <= 760) sidebar.classList.remove('open');
+      });
+      frag.appendChild(div);
+    });
+    listEl.appendChild(frag);
+  }
+
+  function refresh(){
+    setActiveChip();
+    renderList(getFiltered());
+  }
+
+  searchEl.addEventListener('input', refresh);
+  refresh();
+
+  // =========================================================
+  // ---- GPS tracking, proximity alerts, speed HUD ----
+  // =========================================================
+  const gpsToggle = document.getElementById('gpsToggle');
+  const gpsToggleLabel = document.getElementById('gpsToggleLabel');
+  const hud = document.getElementById('hud');
+  const hudSpeed = document.getElementById('hudSpeed');
+  const hudDist = document.getElementById('hudDist');
+  const camAlert = document.getElementById('camAlert');
+  const camAlertText = document.getElementById('camAlertText');
+
+  let watchId = null;
+  let userMarker = null;
+  let following = true;
+  let userDidManualPan = false;
+  let audioCtx = null;
+
+  // Thresholds in meters, ordered far -> near. Each camera gets its own
+  // "already alerted at this threshold" state, reset once you move away again.
+  const THRESHOLDS = [1000, 500, 200];
+  const alertState = {}; // camId -> highest threshold index already fired
+
+  function haversine(lat1, lon1, lat2, lon2){
+    const R = 6371000;
+    const toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.pow(Math.sin(dLat/2), 2) +
+              Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.pow(Math.sin(dLon/2), 2);
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  function beep(freq, duration){
+    try{
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(); osc.stop(audioCtx.currentTime + duration + 0.02);
+    }catch(e){ /* audio unsupported, ignore */ }
+  }
+
+  function userIcon(){
+    return L.divIcon({
+      className: '',
+      html: '<div class="user-dot-wrap"><div class="user-dot"></div></div>',
+      iconSize: [18,18], iconAnchor: [9,9]
+    });
+  }
+
+  function showAlert(cam, dist, danger){
+    camAlertText.innerHTML = 'Traffipax <b>' + Math.round(dist) + ' m</b> — ' +
+      escapeHtml(cam.town) + (cam.road ? ' (' + escapeHtml(cam.road) + ')' : '');
+    camAlert.classList.toggle('danger', !!danger);
+    camAlert.classList.add('visible');
+  }
+  function hideAlert(){ camAlert.classList.remove('visible'); }
+
+  let hideAlertTimer = null;
+  function flashAlert(cam, dist, danger){
+    showAlert(cam, dist, danger);
+    clearTimeout(hideAlertTimer);
+    hideAlertTimer = setTimeout(hideAlert, 4000);
+  }
+
+  function onPosition(pos){
+    const { latitude, longitude, speed } = pos.coords;
+
+    // speed HUD (m/s -> km/h); GPS speed can be null when stationary/no fix
+    if (typeof speed === 'number' && speed !== null && !isNaN(speed)) {
+      hudSpeed.innerHTML = Math.max(0, Math.round(speed * 3.6)) + '<small> km/h</small>';
+    } else {
+      hudSpeed.innerHTML = '—<small> km/h</small>';
+    }
+
+    // user marker
+    if (!userMarker){
+      userMarker = L.marker([latitude, longitude], { icon: userIcon(), zIndexOffset: 1000 }).addTo(map);
+    } else {
+      userMarker.setLatLng([latitude, longitude]);
+    }
+
+    if (following && !userDidManualPan){
+      map.setView([latitude, longitude], Math.max(map.getZoom(), 14), { animate: true });
+    }
+
+    // find nearest camera + check thresholds
+    let nearest = null, nearestDist = Infinity;
+    cams.forEach(cam => {
+      const d = haversine(latitude, longitude, cam.lat, cam.lon);
+      if (d < nearestDist){ nearestDist = d; nearest = cam; }
+
+      // proximity alert logic per camera
+      const prevIdx = (alertState[cam.id] === undefined) ? -1 : alertState[cam.id];
+      let newIdx = -1;
+      for (let i = 0; i < THRESHOLDS.length; i++){
+        if (d <= THRESHOLDS[i]) newIdx = i;
+      }
+      if (newIdx > prevIdx){
+        // crossed into a closer threshold -> alert
+        const danger = newIdx === THRESHOLDS.length - 1; // closest band
+        flashAlert(cam, d, danger);
+        beep(danger ? 880 : 660, danger ? 0.18 : 0.12);
+        if (danger) setTimeout(() => beep(880, 0.18), 220);
+      }
+      if (d > 1200){
+        // far enough away again: reset so a future approach re-alerts
+        delete alertState[cam.id];
+      } else {
+        alertState[cam.id] = Math.max(prevIdx, newIdx);
+      }
+    });
+
+    if (nearest && nearestDist < 5000){
+      hudDist.innerHTML = Math.round(nearestDist) + '<small> m</small>';
+    } else {
+      hudDist.innerHTML = '—<small> m</small>';
+    }
+  }
+
+  function onPositionError(err){
+    showError('GPS hiba: ' + (err.message || 'nem sikerült lekérni a helyzetet.') +
+      ' Engedélyezd a helymeghatározást a böngészőben.');
+    stopTracking();
+  }
+
+  function startTracking(){
+    if (!navigator.geolocation){
+      showError('A böngésző nem támogatja a helymeghatározást.');
+      return;
+    }
+    following = true;
+    userDidManualPan = false;
+    hud.classList.add('visible');
+    gpsToggle.classList.add('active');
+    gpsToggleLabel.textContent = 'Élő követés';
+    watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, {
+      enableHighAccuracy: true, maximumAge: 2000, timeout: 15000
+    });
+  }
+
+  function stopTracking(){
+    if (watchId !== null){ navigator.geolocation.clearWatch(watchId); watchId = null; }
+    gpsToggle.classList.remove('active');
+    gpsToggleLabel.textContent = 'GPS követés';
+    hud.classList.remove('visible');
+    hideAlert();
+  }
+
+  gpsToggle.addEventListener('click', () => {
+    if (watchId === null) startTracking(); else stopTracking();
+  });
+
+  // if the user drags the map while tracking, stop auto-recentering
+  // until they tap the GPS button again (re-enabling follow mode)
+  map.on('dragstart', () => { if (watchId !== null) userDidManualPan = true; });
+})();
+</script>
+</body>
+</html>
